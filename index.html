@@ -107,21 +107,22 @@ p.d{color:var(--muted);font-size:13px;margin:0 0 10px;line-height:1.45}
   </header>
   <div class="tabs" id="tabs"><button data-m="diaria">Diària</button><button data-m="partida">Partida</button></div>
   <div id="view"></div>
-  <div class="ver">Prototip 0.2.0 · partida per torns · sense art definitiu</div>
+  <div class="ver">Prototip 0.2.1 · partida per torns · sense art definitiu</div>
 </div>
 <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
-const VERSION="0.2.0", W=6, H=8, N=W*H;
+const VERSION="0.2.1", W=6, H=8, N=W*H;
 const $=id=>document.getElementById(id);
 
 /* ---------- Dades ---------- */
 const KEY="anur.cadena.v2";
 let S;try{S=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){S={}}
 S.daily=S.daily||{}; S.cur=S.cur||{}; S.st=S.st||{games:0,best:0,bestChain:0,sum:0};
-S.cfg=Object.assign({so:true,vib:true,vel:"normal",prev:true,ini:22,nou:3,cada:12,pts:"onada"},S.cfg||{});
+S.cfg=Object.assign({so:true,vib:true,vel:"normal",prev:true,ini:22,nou:3,cada:6,pts:"onada"},S.cfg||{});
+if((S.cfgv||0)<2){S.cfg.cada=6;S.cfgv=2}  // 0.2.1: una peça més cada 6 torns (abans, 12)
 S.seen=S.seen||false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
@@ -210,7 +211,7 @@ function playView(){
 function drawHud(){
   $("hud").innerHTML=`<div class="chip main"><div class="l">Punts</div><div class="v" id="score">${fmt(G.score)}</div></div>
   <div class="chip"><div class="l">Torn</div><div class="v">${G.turn}</div></div>
-  <div class="chip"><div class="l">Entren</div><div class="v">${G.next?G.next.n:"-"}</div></div>
+  <div class="chip"><div class="l">Entren</div><div class="v">${G.next?G.next.n:"-"}</div><div class="l" style="font-size:9px">+1 al torn ${(Math.floor((G.turn+1)/S.cfg.cada)+1)*S.cfg.cada}</div></div>
   <div class="chip"><div class="l">Cadena</div><div class="v">${G.bestChain}</div></div>`;
 }
 const msg=h=>{const m=$("msg");if(m)m.innerHTML=h};
@@ -318,7 +319,7 @@ function help(){
   <li><b>Toca una peça</b>: explota i suma +1 a les <b>8 peces del voltant</b>.</li>
   <li>Una peça que arriba a <b>10</b> també explota. Així es fa la <b>cadena</b>, per onades.</li>
   <li>Cada onada val <b>peces × número d'onada</b>: la 1a ×1, la 2a ×2, la 3a ×3… Una cadena llarga val molt més que moltes de curtes.</li>
-  <li>Després de cada torn <b>entren peces noves</b> (les veus en cercles discontinus). Cada 12 torns n'entra una més.</li>
+  <li>Després de cada torn <b>entren peces noves</b> (les veus en cercles discontinus). Cada ${S.cfg.cada} torns n'entra <b>una més</b>: la pressió puja tota la partida.</li>
   <li>La partida s'acaba quan les peces noves <b>ja no hi caben</b>.</li>
   </ol><p class="d">Estratègia: no facis explotar sempre el que fa més punts ara. Agrupa 8 i 9, i guarda'ls per a una gran traca.</p>
   <div class="row"><button class="pri" onclick="closeSheet()">Som-hi</button></div>`);
@@ -342,7 +343,7 @@ function cfgSheet(){
   <h2 style="margin-top:16px">Proves</h2><p class="d">Aquestes opcions comencen una partida nova (també la diària d'avui, si no l'has acabada).</p>
   <div class="opt">Peces a l'inici ${seg("ini",[[16,"16"],[22,"22"],[28,"28"]])}</div>
   <div class="opt">Peces noves per torn ${seg("nou",[[2,"2"],[3,"3"],[4,"4"]])}</div>
-  <div class="opt">Una més cada ${seg("cada",[[8,"8"],[12,"12"],[16,"16"]])}</div>
+  <div class="opt">Una més cada ${seg("cada",[[4,"4"],[6,"6"],[8,"8"],[12,"12"]])} torns</div>
   <div class="opt">Punts ${seg("pts",[["onada","peces × onada"],["peces","1 per peça"]])}</div>
   <div class="row" style="margin-top:14px"><button id="bReDaily">Torna a jugar la diària</button><button id="bWipe">Esborra les dades</button><button class="pri" onclick="closeSheet()">Fet</button></div>
   <p class="ver" style="margin-top:12px">Anur Cadena · prototip ${VERSION} · <a href="versions/cadena-0.1.0-un-toc.html" style="color:var(--muted)">versió 0.1.0 (un toc)</a></p>`);
