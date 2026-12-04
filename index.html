@@ -92,6 +92,17 @@ p.d{color:var(--muted);font-size:13px;margin:0 0 10px;line-height:1.45}
 .toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:var(--paper);color:var(--ink);padding:9px 16px;border-radius:999px;font-weight:700;z-index:10;display:none}
 .ver{font-size:11px;color:var(--muted);text-align:center}
 .help li{margin:6px 0;line-height:1.4;font-size:14px}
+.pips{position:absolute;bottom:-3px;left:50%;transform:translateX(-50%);display:flex;gap:2px;pointer-events:none}
+.pips i{width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 6px var(--gold)}
+.piece.ch{box-shadow:0 0 0 2px var(--gold),0 2px 0 rgba(0,0,0,.35)}
+.piece.solc{outline:2px dashed #8fd3ff;outline-offset:2px}.piece.soli{outline:3px solid #8fd3ff;outline-offset:2px}
+.ctrl{display:flex;gap:8px;justify-content:center}
+.ctrl button{flex:1;max-width:130px}
+.ctrl button:disabled{opacity:.4}
+.levels{display:grid;grid-template-columns:repeat(6,1fr);gap:7px}
+.lv{aspect-ratio:1;border-radius:14px;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:700}
+.lv small{font-size:9px;color:var(--gold);letter-spacing:1px;height:11px}
+.lv:disabled{opacity:.3}
 </style>
 </head>
 <body>
@@ -105,16 +116,16 @@ p.d{color:var(--muted);font-size:13px;margin:0 0 10px;line-height:1.45}
     <button class="icon" id="bStats" aria-label="Estadístiques">📊</button>
     <button class="icon" id="bCfg" aria-label="Configuració">⚙</button>
   </header>
-  <div class="tabs" id="tabs"><button data-m="diaria">Diària</button><button data-m="partida">Partida</button></div>
+  <div class="tabs" id="tabs"><button data-m="diaria">Diària</button><button data-m="partida">Partida</button><button data-m="puzles">Puzles</button></div>
   <div id="view"></div>
-  <div class="ver">Prototip 0.2.1 · partida per torns · sense art definitiu</div>
+  <div class="ver">Prototip 0.3.0 · partida per torns i puzles · sense art definitiu</div>
 </div>
 <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
-const VERSION="0.2.1", W=6, H=8, N=W*H;
+const VERSION="0.3.0", W=6, H=8, N=W*H;
 const $=id=>document.getElementById(id);
 
 /* ---------- Dades ---------- */
@@ -123,7 +134,7 @@ let S;try{S=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){S={}}
 S.daily=S.daily||{}; S.cur=S.cur||{}; S.st=S.st||{games:0,best:0,bestChain:0,sum:0};
 S.cfg=Object.assign({so:true,vib:true,vel:"normal",prev:true,ini:22,nou:3,cada:6,pts:"onada"},S.cfg||{});
 if((S.cfgv||0)<2){S.cfg.cada=6;S.cfgv=2}  // 0.2.1: una peça més cada 6 torns (abans, 12)
-S.seen=S.seen||false;
+S.seen=S.seen||false; S.pz=S.pz||{}; S.pzs=S.pzs||{}; S.pzSeen=S.pzSeen||false;
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
 /* ---------- Atzar amb estat desable ---------- */
@@ -137,7 +148,7 @@ function run(v0,tap){
   const v=v0.slice();v[tap]=0;let wave=[tap];const tr=[];
   while(wave.length){const nxt=[];for(const c of wave)for(const n of NB[c])if(v[n]>0&&++v[n]>=10){v[n]=0;nxt.push(n)}
     tr.push({boom:wave,pend:nxt,vals:v.slice()});wave=nxt}
-  return{v,tr};
+  return{v,tr,start:v0};
 }
 const wavePts=(k,n)=>S.cfg.pts==="onada"?n*(k+1):n;   // k = 0 per a la peça tocada
 const empties=v=>{const o=[];for(let i=0;i<N;i++)if(!v[i])o.push(i);return o};
@@ -196,6 +207,7 @@ function show(){
     if(d&&d.done){G=null;showDailyDone(d);return}
     if(c&&c.seed==="diaria-"+today()&&c.cfg===cfgKey()&&!c.over)G=c;
     else G=newGame("diaria","diaria-"+today());
+  }else if(mode==="puzles"){G=null;showPuzzles();return
   }else{
     const c=S.cur.partida;G=c&&!c.over&&c.cfg===cfgKey()?c:newGame("partida","lliure-"+Date.now());
   }
@@ -226,32 +238,37 @@ function drawBoard(){
   bd.innerHTML=h;
 }
 let busy=false;
-$("app").addEventListener("click",e=>{const p=e.target.closest(".piece");if(!p||!G||busy||G.over)return;turn(+p.dataset.i)});
+$("app").addEventListener("click",e=>{const p=e.target.closest(".piece");if(!p||busy)return;if(mode==="puzles"){if(P)pzTap(+p.dataset.i);return}if(!G||G.over)return;turn(+p.dataset.i)});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function floatAt(i,txt,size){const el=$("c"+i);if(!el)return;const f=document.createElement("div");f.className="float";f.style.fontSize=(size||18)+"px";f.textContent=txt;el.appendChild(f);setTimeout(()=>f.remove(),1000)}
+
+// Animació d'una cadena (partida i puzles). onWave(k, onada) a cada onada; setV(valors) actualitza l'estat.
+async function animateChain(r,onWave,setV){
+  const sp={lenta:1.5,normal:1,rapida:.55}[S.cfg.vel];let d=Math.max(240,420*sp),prev=null;
+  for(let k=0;k<r.tr.length;k++){
+    const w=r.tr[k];
+    for(const c of w.boom){const el=$("c"+c),pc=el&&el.querySelector(".piece");if(pc){pc.classList.remove("hot");pc.classList.add("boom")}
+      if(el)for(let a=0;a<8;a++){const ray=document.createElement("i");ray.className="ray";ray.style.setProperty("--a",(a*45+180)+"deg");el.appendChild(ray)}}
+    onWave(k,w);pop(w.boom.length);tone(noteF(k+2),0,.35,"triangle",.12);if(k>0)vib(6);
+    await sleep(Math.min(150,d*.45));
+    const before=prev||r.start;
+    for(let c=0;c<N;c++){
+      const nv=w.vals[c];if(nv>0&&nv!==before[c]){const pc=$("c"+c)&&$("c"+c).querySelector(".piece");if(pc){pc.className=`piece v${nv}${nv<5?" lo":""} bump`;pc.querySelector("span").textContent=nv;setTimeout(()=>pc.classList.remove("bump"),120)}}
+    }
+    for(const c of w.pend){const pc=$("c"+c)&&$("c"+c).querySelector(".piece");if(pc){pc.classList.add("hot");pc.querySelector("span").textContent="10"}}
+    prev=w.vals;setV(w.vals);
+    await sleep(d*.55);d=Math.max(150*sp,d*.86);
+  }
+}
 
 async function turn(i){
   busy=true;ac();vib(12);
   const r=run(G.v,i),sp={lenta:1.5,normal:1,rapida:.55}[S.cfg.vel];
   // amaga les peces previstes durant la cadena
   document.querySelectorAll(".ghost").forEach(g=>g.style.opacity=".25");
-  let d=Math.max(240,420*sp),pts=0;
-  for(let k=0;k<r.tr.length;k++){
-    const w=r.tr[k],p=wavePts(k,w.boom.length);pts+=p;
-    for(const c of w.boom){const el=$("c"+c),pc=el&&el.querySelector(".piece");if(pc){pc.classList.remove("hot");pc.classList.add("boom")}
-      if(el)for(let a=0;a<8;a++){const ray=document.createElement("i");ray.className="ray";ray.style.setProperty("--a",(a*45+180)+"deg");el.appendChild(ray)}}
-    floatAt(w.boom[0],"+"+p,16+Math.min(18,k*2));
-    pop(w.boom.length);tone(noteF(k+2),0,.35,"triangle",.12);if(k>0)vib(6);
-    if(k>0)msg(`<span class="wave">Onada ${k+1} · ×${S.cfg.pts==="onada"?k+1:1}</span>`);
-    $("score").textContent=fmt(G.score+pts);
-    await sleep(Math.min(150,d*.45));
-    for(let c=0;c<N;c++){
-      const nv=w.vals[c];if(nv>0&&nv!==G.v[c]){const pc=$("c"+c)&&$("c"+c).querySelector(".piece");if(pc){pc.className=`piece v${nv}${nv<5?" lo":""} bump`;pc.querySelector("span").textContent=nv;setTimeout(()=>pc.classList.remove("bump"),120)}}
-    }
-    for(const c of w.pend){const pc=$("c"+c)&&$("c"+c).querySelector(".piece");if(pc){pc.classList.add("hot");pc.querySelector("span").textContent="10"}}
-    G.v=w.vals;
-    await sleep(d*.55);d=Math.max(150*sp,d*.86);
-  }
+  let pts=0;
+  await animateChain(r,(k,w)=>{const p=wavePts(k,w.boom.length);pts+=p;floatAt(w.boom[0],"+"+p,16+Math.min(18,k*2));
+    if(k>0)msg(`<span class="wave">Onada ${k+1} · ×${S.cfg.pts==="onada"?k+1:1}</span>`);$("score").textContent=fmt(G.score+pts)},v=>G.v=v);
   const waves=r.tr.length;G.v=r.v;G.turn++;G.score+=pts;G.log.push([i,waves,pts]);
   if(waves>G.bestChain){G.bestChain=waves}
   if(pts>G.bestPts)G.bestPts=pts;
@@ -270,14 +287,14 @@ async function turn(i){
   if(full){G.over=true;await sleep(400);endGame()}
   busy=false;store();
 }
-async function traca(waves,pts){
+async function traca(waves,pts,label){
   const bd=$("board");chord();vib([30,40,30,40,80]);
   for(let y=0;y<H;y++){for(let x=0;x<W;x++){const el=$("c"+(y*W+x));if(!el)continue;
       for(let s=0;s<2;s++){const k=document.createElement("i");k.className="spk";const a=Math.random()*6.28,r=18+Math.random()*36;
         k.style.setProperty("--dx",Math.cos(a)*r+"px");k.style.setProperty("--dy",Math.sin(a)*r+"px");el.appendChild(k)}}
     await sleep(40)}
-  const t=document.createElement("div");t.className="traca";t.innerHTML=`TRACA!<br><span style="font-size:22px">${waves} onades · +${fmt(pts)}</span>`;bd.appendChild(t);
-  msg(`Cadena de <b>${waves}</b> onades: <b>+${fmt(pts)}</b>`);
+  const t=document.createElement("div");t.className="traca";t.innerHTML=`TRACA!<br><span style="font-size:22px">${label||`${waves} onades · +${fmt(pts)}`}</span>`;bd.appendChild(t);
+  if(!label)msg(`Cadena de <b>${waves}</b> onades: <b>+${fmt(pts)}</b>`);
   await sleep(1100);
 }
 function endGame(){
@@ -308,6 +325,132 @@ async function share(){
   const txt=`Anur Cadena · Diària ${dayNum()}\n🔥 ${fmt(d.score)} punts\n⛓️ cadena de ${d.chain} onades · ${d.turns} torns`;
   try{if(navigator.share){await navigator.share({text:txt});return}}catch(e){}
   try{await navigator.clipboard.writeText(txt);toast("Copiat al porta-retalls")}catch(e){toast("No s'ha pogut copiar")}
+}
+
+
+/* ---------- Puzles: Prepara la traca (document de disseny, 0.5) ---------- */
+// Cadena ràpida, sense animació: retorna el tauler final i quantes peces han explotat
+function runQ(v0,tap){const v=v0.slice();v[tap]=0;let wave=[tap],count=1;
+  while(wave.length){const nxt=[];for(const c of wave)for(const n of NB[c])if(v[n]>0&&++v[n]>=10){v[n]=0;nxt.push(n)}count+=nxt.length;wave=nxt}
+  return{v,count}}
+// Millor encesa. Si un toc fa explotar una peça, encendre aquella peça no pot ser millor (els tocs bons van en grup): se salta.
+function igniteBest(v){
+  let n=0;for(let i=0;i<N;i++)if(v[i]>0)n++;
+  const done=new Uint8Array(N);let best=0,bt=-1,rest=0;
+  for(let t=0;t<N;t++){if(!(v[t]>0)||done[t])continue;const r=runQ(v,t);
+    for(let i=0;i<N;i++)if(v[i]>0&&!r.v[i])done[i]=1;
+    if(r.count>best){best=r.count;bt=t;rest=0;for(let i=0;i<N;i++)if(r.v[i]>0)rest+=10-r.v[i]}}
+  return{best,n,bt,rest};
+}
+// Par: mínim de càrregues per netejar el 100%, amb cerca en feix (amplada B). Retorna {par, ch, tap}
+function beamPar(v0,B,Kmax){
+  const f0=igniteBest(v0);if(f0.best===f0.n)return{par:0,ch:[],tap:f0.bt};
+  let beam=[{v:v0,ch:[]}];
+  for(let k=1;k<=Kmax;k++){
+    const cand=new Map();
+    for(const st of beam)for(let p=0;p<N;p++){
+      if(!(st.v[p]>0)||st.v[p]>=9)continue;
+      const u=st.v.slice();u[p]++;const key=u.join("");if(cand.has(key))continue;
+      const f=igniteBest(u);const ch=st.ch.concat(p);
+      if(f.best===f.n)return{par:k,ch,tap:f.bt};
+      cand.set(key,{v:u,ch,s:f.best*1000-f.rest});
+    }
+    beam=[...cand.values()].sort((a,b)=>b.s-a.s).slice(0,B);
+  }
+  return{par:Kmax+1,ch:[],tap:-1};
+}
+function pzSpec(i){
+  if(i===1)return{lo:7,holes:.55,min:1,max:1,ini:10};
+  if(i===2)return{lo:7,holes:.45,min:2,max:2,ini:12};
+  if(i===3)return{lo:6,holes:.35,min:2,max:3,ini:14};
+  if(i<=10)return{lo:6,holes:.1,min:2,max:3};
+  if(i<=20)return{lo:5,holes:.1,min:4,max:6};
+  return{lo:5,holes:.08,min:6,max:9,plan:true};
+}
+function pzGen(i){
+  const key="n"+i;if(S.pz[key])return S.pz[key];
+  const sp=pzSpec(i),g={a:hashSeed("puzle-"+i)},t0=performance.now();let best=null,bd=1e9;
+  for(let tries=0;tries<400&&performance.now()-t0<6000;tries++){
+    const v=new Array(N).fill(0);
+    for(let c=0;c<N;c++)if(rnd(g)>=sp.holes)v[c]=sp.lo+Math.floor(rnd(g)*(10-sp.lo));
+    let n=0;for(const x of v)if(x)n++;if(n<(sp.ini||20))continue;
+    const b=beamPar(v,10,sp.max+1);
+    let d=b.par<sp.min?sp.min-b.par:b.par>sp.max?b.par-sp.max:0;
+    if(!d&&sp.plan){const gr=beamPar(v,1,sp.max+3);if(gr.par<=b.par)d=.5}
+    if(d<bd){bd=d;best={v,par:b.par,ch:b.ch,tap:b.tap,ok:!d,tries}}
+    if(!d)break;
+  }
+  S.pz[key]=best;save();return best;
+}
+let P=null;
+function showPuzzles(){
+  P=null;let h=`<div class="panel"><h2>Prepara la traca</h2><p class="d">Posa càrregues (+1) a les peces que vulguis i després encén la metxa amb un toc. Neteja tot el tauler amb el mínim de càrregues. ★★★ = el par.</p><div class="levels">`;
+  for(let i=1;i<=30;i++){const st=(S.pzs[i]||{}).stars||0,lock=!S.cfg.tot&&i>1&&!((S.pzs[i-1]||{}).stars>0);
+    h+=`<button class="lv" data-i="${i}" ${lock?"disabled":""}>${i}<small>${"★".repeat(st)}</small></button>`}
+  $("view").innerHTML=h+`</div></div>`;
+  $("view").querySelectorAll(".lv").forEach(b=>b.onclick=()=>pzPlay(+b.dataset.i));
+  if(!S.pzSeen){S.pzSeen=true;save();pzHelp()}
+}
+function pzHelp(){
+  sheet(`<h2>Prepara la traca</h2><ol class="help">
+  <li>Cada peça explota quan arriba a <b>10</b>, i suma +1 a les 8 del voltant.</li>
+  <li>Tens unes quantes <b>càrregues</b>. Toca una peça per sumar-li <b>+1</b> (cap peça pot passar de 9).</li>
+  <li>Quan ho tinguis preparat, prem <b>Encén</b> i toca la peça per on vols començar la cadena.</li>
+  <li>Objectiu: fer explotar <b>totes les peces</b>. ★ amb el par + 2 càrregues, ★★ amb el par + 1 i ★★★ amb el par.</li>
+  </ol><p class="d">Pots desfer les càrregues tantes vegades com vulguis abans d'encendre.</p><div class="row"><button class="pri" onclick="closeSheet()">Som-hi</button></div>`);
+}
+function pzPlay(i){
+  $("view").innerHTML=`<div class="panel"><p class="d">Preparant el puzle ${i}…</p></div>`;
+  setTimeout(()=>{const pz=pzGen(i);
+    P={i,pz,v:pz.v.slice(),ch:[],phase:"carrega",budget:pz.par+2};
+    $("view").innerHTML=`<div class="hud" id="hud"></div><div class="msg" id="msg"></div><div id="boardWrap"><div id="board"></div></div><div class="ctrl" id="ctrl"></div><div id="after"></div>`;
+    sizeCell();pzDraw();},30);
+}
+function pzDraw(){
+  const left=P.budget-P.ch.length,n0=P.pz.v.filter(x=>x>0).length,n=P.v.filter(x=>x>0).length;
+  $("hud").innerHTML=`<div class="chip main"><div class="l">Càrregues</div><div class="v">${left}</div></div>
+  <div class="chip"><div class="l">Par</div><div class="v">${P.pz.par}</div></div><div class="chip"><div class="l">Puzle</div><div class="v">${P.i}</div></div>
+  <div class="chip"><div class="l">Netejat</div><div class="v">${Math.round(100*(n0-n)/n0)}%</div></div>`;
+  const bd=$("board");bd.style.gridTemplateColumns=`repeat(${W},var(--cell))`;let h="";
+  const solC={};if(S.cfg.sol&&P.phase!=="fet")P.pz.ch.forEach(c=>solC[c]=1);
+  for(let c=0;c<N;c++){const v=P.v[c];if(!(v>0)){h+=`<div class="cell" id="c${c}"></div>`;continue}
+    const k=P.ch.filter(x=>x===c).length;
+    const extra=(k?" ch":"")+(P.phase==="fet"?" dead":"")+(solC[c]?" solc":"")+(S.cfg.sol&&P.phase!=="fet"&&c===P.pz.tap?" soli":"");
+    const pips=k?`<span class="pips">${"<i></i>".repeat(Math.min(k,4))}</span>`:"";
+    h+=`<div class="cell" id="c${c}">${pieceHTML(c,v,extra)}${pips}</div>`}
+  bd.innerHTML=h;
+  if(P.phase==="carrega"){
+    msg(left?`Toca una peça per sumar-li <b>+1</b>. Quan ho tinguis, prem <b>Encén</b>.`:`No queden càrregues. Prem <b>Encén</b>.`);
+    $("ctrl").innerHTML=`<button id="pzU" ${P.ch.length?"":"disabled"}>Desfés</button><button id="pzR" ${P.ch.length?"":"disabled"}>Reinicia</button><button class="pri" id="pzE">Encén</button>`;
+    $("pzU").onclick=()=>{const c=P.ch.pop();P.v[c]--;pzDraw()};
+    $("pzR").onclick=()=>{P.v=P.pz.v.slice();P.ch=[];pzDraw()};
+    $("pzE").onclick=()=>{P.phase="encen";pzDraw()};
+  }else if(P.phase==="encen"){
+    msg(`<b>Toca la peça</b> per on vols encendre la metxa.`);
+    $("ctrl").innerHTML=`<button id="pzC">Cancel·la</button>`;$("pzC").onclick=()=>{P.phase="carrega";pzDraw()};
+  }else $("ctrl").innerHTML="";
+}
+async function pzTap(c){
+  if(P.phase==="carrega"){
+    if(P.ch.length>=P.budget){toast("No queden càrregues");return}
+    if(P.v[c]>=9){toast("Ja és un 9: no pot tenir més càrrega");return}
+    P.v[c]++;P.ch.push(c);ac();tone(noteF(P.ch.length+4),0,.12,"sine",.08);vib(8);pzDraw();return;
+  }
+  if(P.phase!=="encen")return;
+  busy=true;ac();vib(12);$("ctrl").innerHTML="";
+  document.querySelectorAll(".pips").forEach(e=>e.remove());
+  const r=run(P.v,c);
+  await animateChain(r,(k)=>{if(k>0)msg(`<span class="wave">Onada ${k+1}</span>`)},v=>P.v=v);
+  P.v=r.v;P.phase="fet";
+  const n0=P.pz.v.filter(x=>x>0).length,left=P.v.filter(x=>x>0).length,pct=Math.round(100*(n0-left)/n0),used=P.ch.length,par=P.pz.par;
+  let stars=0;if(left===0)stars=used<=par?3:used<=par+1?2:1;
+  if(left===0)await traca(r.tr.length,0,`${used} càrregues · par ${par}`);else tone(196,0,.5,"sine",.15);
+  const prev=S.pzs[P.i]||{};S.pzs[P.i]={stars:Math.max(prev.stars||0,stars),best:left===0?Math.min(prev.best==null?99:prev.best,used):prev.best};save();
+  pzDraw();busy=false;
+  msg(left===0?(used<par?"<b>Millor que el par!</b> Has trobat una solució que el generador no havia vist.":`Tauler net amb <b>${used}</b> càrregues.`):`Han quedat <b>${left}</b> peces.`);
+  $("after").innerHTML=`<div class="panel res"><div class="big">${left===0?"★".repeat(stars)+"☆".repeat(3-stars):pct+"%"}</div><div class="sub">${left===0?`${used} càrregues · par ${par}`:"Encara no està net. Prova una altra preparació."}</div>
+  <div class="row"><button id="pzA" ${left?'class="pri"':""}>Torna-hi</button>${stars&&P.i<30?`<button class="pri" id="pzN">Següent</button>`:""}<button id="pzL">Puzles</button></div></div>`;
+  $("pzA").onclick=()=>pzPlay(P.i);$("pzL").onclick=showPuzzles;if($("pzN"))$("pzN").onclick=()=>pzPlay(P.i+1);
 }
 
 /* ---------- Ajuda, estadístiques i configuració ---------- */
@@ -345,11 +488,13 @@ function cfgSheet(){
   <div class="opt">Peces noves per torn ${seg("nou",[[2,"2"],[3,"3"],[4,"4"]])}</div>
   <div class="opt">Una més cada ${seg("cada",[[4,"4"],[6,"6"],[8,"8"],[12,"12"]])} torns</div>
   <div class="opt">Punts ${seg("pts",[["onada","peces × onada"],["peces","1 per peça"]])}</div>
+  <div class="opt">Puzles: mostra la solució ${seg("sol",[[true,"Sí"],[false,"No"]])}</div>
+  <div class="opt">Puzles: tots oberts ${seg("tot",[[true,"Sí"],[false,"No"]])}</div>
   <div class="row" style="margin-top:14px"><button id="bReDaily">Torna a jugar la diària</button><button id="bWipe">Esborra les dades</button><button class="pri" onclick="closeSheet()">Fet</button></div>
   <p class="ver" style="margin-top:12px">Anur Cadena · prototip ${VERSION} · <a href="versions/cadena-0.1.0-un-toc.html" style="color:var(--muted)">versió 0.1.0 (un toc)</a></p>`);
   $("sheetIn").querySelectorAll(".seg").forEach(s=>s.onclick=e=>{const b=e.target.closest("button");if(!b||busy)return;let v=b.dataset.v;
     if(v==="true")v=true;else if(v==="false")v=false;else if(/^\d+$/.test(v))v=+v;
-    S.cfg[s.dataset.k]=v;save();cfgSheet();if(["ini","nou","cada","pts"].includes(s.dataset.k))show();else if(G&&s.dataset.k==="prev")drawBoard()});
+    S.cfg[s.dataset.k]=v;save();cfgSheet();if(["ini","nou","cada","pts"].includes(s.dataset.k))show();else if(G&&s.dataset.k==="prev")drawBoard();else if(mode==="puzles"&&P&&P.phase!=="fet"&&s.dataset.k==="sol")pzDraw();else if(mode==="puzles"&&!P&&s.dataset.k==="tot")showPuzzles()});
   $("bReDaily").onclick=()=>{delete S.daily[today()];S.cur.diaria=null;save();closeSheet();mode="diaria";show()};
   $("bWipe").onclick=()=>{if(confirm("Esborrar totes les dades del prototip?")){localStorage.removeItem(KEY);location.reload()}};
 }
