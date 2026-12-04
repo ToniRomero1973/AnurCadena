@@ -118,14 +118,14 @@ p.d{color:var(--muted);font-size:13px;margin:0 0 10px;line-height:1.45}
   </header>
   <div class="tabs" id="tabs"><button data-m="diaria">Diària</button><button data-m="partida">Partida</button><button data-m="puzles">Puzles</button></div>
   <div id="view"></div>
-  <div class="ver">Prototip 0.3.0 · partida per torns i puzles · sense art definitiu</div>
+  <div class="ver">Prototip 0.3.1 · partida per torns i puzles · sense art definitiu</div>
 </div>
 <div class="sheet" id="sheet"><div class="in" id="sheetIn"></div></div>
 <div class="toast" id="toast"></div>
 
 <script>
 "use strict";
-const VERSION="0.3.0", W=6, H=8, N=W*H;
+const VERSION="0.3.1", W=6, H=8, N=W*H;
 const $=id=>document.getElementById(id);
 
 /* ---------- Dades ---------- */
@@ -134,7 +134,7 @@ let S;try{S=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){S={}}
 S.daily=S.daily||{}; S.cur=S.cur||{}; S.st=S.st||{games:0,best:0,bestChain:0,sum:0};
 S.cfg=Object.assign({so:true,vib:true,vel:"normal",prev:true,ini:22,nou:3,cada:6,pts:"onada"},S.cfg||{});
 if((S.cfgv||0)<2){S.cfg.cada=6;S.cfgv=2}  // 0.2.1: una peça més cada 6 torns (abans, 12)
-S.seen=S.seen||false; S.pz=S.pz||{}; S.pzs=S.pzs||{}; S.pzSeen=S.pzSeen||false;
+S.seen=S.seen||false; S.pz=S.pz||{}; S.pzs=S.pzs||{}; S.pzSeen=S.pzSeen||false; S.pzd=S.pzd||{}; S.pzdT=S.pzdT||{};
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
 
 /* ---------- Atzar amb estat desable ---------- */
@@ -367,9 +367,18 @@ function pzSpec(i){
   if(i<=20)return{lo:5,holes:.1,min:4,max:6};
   return{lo:5,holes:.08,min:6,max:9,plan:true};
 }
-function pzGen(i){
-  const key="n"+i;if(S.pz[key])return S.pz[key];
-  const sp=pzSpec(i),g={a:hashSeed("puzle-"+i)},t0=performance.now();let best=null,bd=1e9;
+// Puzle del dia: la dificultat depèn del dia de la setmana (dl-dc fàcil, dj-dv mitjà, ds-dg difícil)
+const DIES=["diumenge","dilluns","dimarts","dimecres","dijous","divendres","dissabte"];
+function daySpec(){const d=new Date().getDay();
+  if(d>=1&&d<=3)return{lo:6,holes:.1,min:3,max:4,nivell:"fàcil"};
+  if(d===4||d===5)return{lo:5,holes:.1,min:5,max:6,nivell:"mitjà"};
+  return{lo:5,holes:.08,min:7,max:8,plan:true,nivell:"difícil"};}
+const pzGen=i=>pzGenSp("n"+i,"puzle-"+i,pzSpec(i));
+const pzDaily=()=>pzGenSp("d"+today(),"puzle-dia-"+today(),daySpec());
+const mmss=ms=>{const t=Math.floor(ms/1000);return Math.floor(t/60)+":"+String(t%60).padStart(2,"0")};
+function pzGenSp(key,seed,sp){
+  if(S.pz[key])return S.pz[key];
+  const g={a:hashSeed(seed)},t0=performance.now();let best=null,bd=1e9;
   for(let tries=0;tries<400&&performance.now()-t0<6000;tries++){
     const v=new Array(N).fill(0);
     for(let c=0;c<N;c++)if(rnd(g)>=sp.holes)v[c]=sp.lo+Math.floor(rnd(g)*(10-sp.lo));
@@ -383,12 +392,24 @@ function pzGen(i){
   S.pz[key]=best;save();return best;
 }
 let P=null;
+async function pzShare(){
+  const d=S.pzd[today()];if(!d)return;
+  const txt=`Anur Cadena · Puzle del dia ${dayNum()} (${DIES[new Date().getDay()]})\n${d.left===0?"★".repeat(d.stars)+"☆".repeat(3-d.stars)+` ${d.used} càrregues · par ${d.par}`:`💥 ${d.pct}% · ${d.used} càrregues`}\n⏱️ ${mmss(d.ms)}`;
+  try{if(navigator.share){await navigator.share({text:txt});return}}catch(e){}
+  try{await navigator.clipboard.writeText(txt);toast("Copiat al porta-retalls")}catch(e){toast("No s'ha pogut copiar")}
+}
 function showPuzzles(){
-  P=null;let h=`<div class="panel"><h2>Prepara la traca</h2><p class="d">Posa càrregues (+1) a les peces que vulguis i després encén la metxa amb un toc. Neteja tot el tauler amb el mínim de càrregues. ★★★ = el par.</p><div class="levels">`;
+  P=null;clearInterval(pzTimer);
+  const dd=S.pzd[today()],sp=daySpec();
+  let h=`<div class="panel" style="margin-bottom:10px"><h2>Puzle del dia ${dayNum()} · ${DIES[new Date().getDay()]}</h2>`;
+  if(!dd)h+=`<p class="d">El mateix puzle per a tothom. Dificultat d'avui: <b>${sp.nivell}</b>. Pots desfer les càrregues, però <b>només pots encendre una vegada</b>. Compten les càrregues i, si hi ha empat, el temps.</p><div class="row"><button class="pri" id="pzD">Juga el puzle del dia</button></div>`;
+  else h+=`<p class="d">${dd.left===0?`<b style="color:var(--gold2)">${"★".repeat(dd.stars)}</b> · ${dd.used} càrregues · par ${dd.par}`:`No net: ${dd.pct}% · ${dd.used} càrregues`} · ${mmss(dd.ms)}. Demà, un puzle nou.</p><div class="row"><button class="pri" id="pzS">Comparteix</button><button id="pzP">Practica'l</button></div>`;
+  h+=`</div><div class="panel"><h2>Prepara la traca</h2><p class="d">Posa càrregues (+1) a les peces que vulguis i després encén la metxa amb un toc. Neteja tot el tauler amb el mínim de càrregues. ★★★ = el par.</p><div class="levels">`;
   for(let i=1;i<=30;i++){const st=(S.pzs[i]||{}).stars||0,lock=!S.cfg.tot&&i>1&&!((S.pzs[i-1]||{}).stars>0);
     h+=`<button class="lv" data-i="${i}" ${lock?"disabled":""}>${i}<small>${"★".repeat(st)}</small></button>`}
   $("view").innerHTML=h+`</div></div>`;
   $("view").querySelectorAll(".lv").forEach(b=>b.onclick=()=>pzPlay(+b.dataset.i));
+  const on=(id,f)=>{const e=$(id);if(e)e.onclick=f};on("pzD",()=>pzPlay("dia"));on("pzS",pzShare);on("pzP",()=>pzPlay("dia",true));
   if(!S.pzSeen){S.pzSeen=true;save();pzHelp()}
 }
 function pzHelp(){
@@ -397,19 +418,25 @@ function pzHelp(){
   <li>Tens unes quantes <b>càrregues</b>. Toca una peça per sumar-li <b>+1</b> (cap peça pot passar de 9).</li>
   <li>Quan ho tinguis preparat, prem <b>Encén</b> i toca la peça per on vols començar la cadena.</li>
   <li>Objectiu: fer explotar <b>totes les peces</b>. ★ amb el par + 2 càrregues, ★★ amb el par + 1 i ★★★ amb el par.</li>
-  </ol><p class="d">Pots desfer les càrregues tantes vegades com vulguis abans d'encendre.</p><div class="row"><button class="pri" onclick="closeSheet()">Som-hi</button></div>`);
+  </ol><p class="d">Pots desfer les càrregues tantes vegades com vulguis abans d'encendre. Cada dia hi ha un <b>puzle del dia</b>, igual per a tothom i amb un sol intent: de dilluns a dimecres és fàcil, dijous i divendres mitjà, i el cap de setmana difícil.</p><div class="row"><button class="pri" onclick="closeSheet()">Som-hi</button></div>`);
 }
-function pzPlay(i){
-  $("view").innerHTML=`<div class="panel"><p class="d">Preparant el puzle ${i}…</p></div>`;
-  setTimeout(()=>{const pz=pzGen(i);
-    P={i,pz,v:pz.v.slice(),ch:[],phase:"carrega",budget:pz.par+2};
+let pzTimer=null;
+function pzPlay(i,pract){
+  clearInterval(pzTimer);
+  $("view").innerHTML=`<div class="panel"><p class="d">Preparant ${i==="dia"?"el puzle del dia":"el puzle "+i}…</p></div>`;
+  setTimeout(()=>{const pz=i==="dia"?pzDaily():pzGen(i);
+    const kind=i!=="dia"?"nivell":pract?"pract":"dia";
+    if(kind==="dia"&&S.pzd[today()]){showPuzzles();return}
+    if(kind==="dia"&&!S.pzdT[today()]){S.pzdT[today()]=Date.now();save()}  // el rellotge no es reinicia en tornar a carregar
+    P={i,kind,pz,v:pz.v.slice(),ch:[],phase:"carrega",budget:pz.par+2};
+    if(kind==="dia")pzTimer=setInterval(()=>{const e=$("pzT");if(e)e.textContent=mmss(Date.now()-S.pzdT[today()])},500);
     $("view").innerHTML=`<div class="hud" id="hud"></div><div class="msg" id="msg"></div><div id="boardWrap"><div id="board"></div></div><div class="ctrl" id="ctrl"></div><div id="after"></div>`;
     sizeCell();pzDraw();},30);
 }
 function pzDraw(){
   const left=P.budget-P.ch.length,n0=P.pz.v.filter(x=>x>0).length,n=P.v.filter(x=>x>0).length;
   $("hud").innerHTML=`<div class="chip main"><div class="l">Càrregues</div><div class="v">${left}</div></div>
-  <div class="chip"><div class="l">Par</div><div class="v">${P.pz.par}</div></div><div class="chip"><div class="l">Puzle</div><div class="v">${P.i}</div></div>
+  <div class="chip"><div class="l">Par</div><div class="v">${P.pz.par}</div></div>${P.kind==="dia"?`<div class="chip"><div class="l">Temps</div><div class="v" id="pzT">${mmss(Date.now()-S.pzdT[today()])}</div></div>`:`<div class="chip"><div class="l">Puzle</div><div class="v">${P.i==="dia"?"Dia":P.i}</div></div>`}
   <div class="chip"><div class="l">Netejat</div><div class="v">${Math.round(100*(n0-n)/n0)}%</div></div>`;
   const bd=$("board");bd.style.gridTemplateColumns=`repeat(${W},var(--cell))`;let h="";
   const solC={};if(S.cfg.sol&&P.phase!=="fet")P.pz.ch.forEach(c=>solC[c]=1);
@@ -426,7 +453,7 @@ function pzDraw(){
     $("pzR").onclick=()=>{P.v=P.pz.v.slice();P.ch=[];pzDraw()};
     $("pzE").onclick=()=>{P.phase="encen";pzDraw()};
   }else if(P.phase==="encen"){
-    msg(`<b>Toca la peça</b> per on vols encendre la metxa.`);
+    msg(P.kind==="dia"?`<b>Toca la peça</b> per on vols encendre. Al puzle del dia, <b>només tens aquest intent</b>.`:`<b>Toca la peça</b> per on vols encendre la metxa.`);
     $("ctrl").innerHTML=`<button id="pzC">Cancel·la</button>`;$("pzC").onclick=()=>{P.phase="carrega";pzDraw()};
   }else $("ctrl").innerHTML="";
 }
@@ -445,12 +472,18 @@ async function pzTap(c){
   const n0=P.pz.v.filter(x=>x>0).length,left=P.v.filter(x=>x>0).length,pct=Math.round(100*(n0-left)/n0),used=P.ch.length,par=P.pz.par;
   let stars=0;if(left===0)stars=used<=par?3:used<=par+1?2:1;
   if(left===0)await traca(r.tr.length,0,`${used} càrregues · par ${par}`);else tone(196,0,.5,"sine",.15);
-  const prev=S.pzs[P.i]||{};S.pzs[P.i]={stars:Math.max(prev.stars||0,stars),best:left===0?Math.min(prev.best==null?99:prev.best,used):prev.best};save();
+  clearInterval(pzTimer);
+  if(P.kind==="nivell"){const prev=S.pzs[P.i]||{};S.pzs[P.i]={stars:Math.max(prev.stars||0,stars),best:left===0?Math.min(prev.best==null?99:prev.best,used):prev.best}}
+  if(P.kind==="dia")S.pzd[today()]={left,used,par,pct,stars,ms:Date.now()-S.pzdT[today()]};
+  save();
   pzDraw();busy=false;
   msg(left===0?(used<par?"<b>Millor que el par!</b> Has trobat una solució que el generador no havia vist.":`Tauler net amb <b>${used}</b> càrregues.`):`Han quedat <b>${left}</b> peces.`);
   $("after").innerHTML=`<div class="panel res"><div class="big">${left===0?"★".repeat(stars)+"☆".repeat(3-stars):pct+"%"}</div><div class="sub">${left===0?`${used} càrregues · par ${par}`:"Encara no està net. Prova una altra preparació."}</div>
-  <div class="row"><button id="pzA" ${left?'class="pri"':""}>Torna-hi</button>${stars&&P.i<30?`<button class="pri" id="pzN">Següent</button>`:""}<button id="pzL">Puzles</button></div></div>`;
-  $("pzA").onclick=()=>pzPlay(P.i);$("pzL").onclick=showPuzzles;if($("pzN"))$("pzN").onclick=()=>pzPlay(P.i+1);
+  <div class="row">${P.kind==="dia"?`<button class="pri" id="pzS">Comparteix</button><button id="pzA">Practica'l</button>`:
+    `<button id="pzA" ${left?'class="pri"':""}>Torna-hi</button>${P.kind==="nivell"&&stars&&P.i<30?`<button class="pri" id="pzN">Següent</button>`:""}`}<button id="pzL">Puzles</button></div>
+  ${P.kind==="pract"?`<div class="sub" style="margin:8px 0 0;font-size:12px">Pràctica: no compta per al puzle del dia.</div>`:""}</div>`;
+  $("pzA").onclick=()=>P.i==="dia"?pzPlay("dia",true):pzPlay(P.i);$("pzL").onclick=showPuzzles;
+  if($("pzN"))$("pzN").onclick=()=>pzPlay(P.i+1);if($("pzS"))$("pzS").onclick=pzShare;
 }
 
 /* ---------- Ajuda, estadístiques i configuració ---------- */
@@ -473,7 +506,8 @@ $("bStats").onclick=()=>{
   {let d=new Date(today()+"T12:00:00");for(;;){const k=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");if(S.daily[k]&&S.daily[k].done){streak++;d.setDate(d.getDate()-1)}else break}}
   const st=S.st;
   sheet(`<h2>Estadístiques</h2><div class="stats"><div><b>${st.games}</b>partides</div><div><b>${fmt(st.best)}</b>rècord</div><div><b>${st.games?fmt(Math.round(st.sum/st.games)):0}</b>mitjana</div>
-  <div><b>${st.bestChain}</b>cadena més llarga</div><div><b>${ds.length}</b>diàries</div><div><b>${streak}</b>ratxa</div></div><div class="row"><button onclick="closeSheet()">Tanca</button></div>`);
+  <div><b>${st.bestChain}</b>cadena més llarga</div><div><b>${ds.length}</b>diàries</div><div><b>${streak}</b>ratxa</div></div>
+  <p class="d">Puzle del dia</p><div class="stats"><div><b>${Object.keys(S.pzd).length}</b>jugats</div><div><b>${Object.values(S.pzd).filter(x=>x.left===0).length}</b>nets</div><div><b>${Object.values(S.pzd).filter(x=>x.stars===3).length}</b>amb ★★★</div></div><div class="row"><button onclick="closeSheet()">Tanca</button></div>`);
 };
 function seg(key,opts){return`<div class="seg" data-k="${key}">${opts.map(([v,l])=>`<button data-v="${v}" class="${String(S.cfg[key])===String(v)?"on":""}">${l}</button>`).join("")}</div>`}
 $("bCfg").onclick=cfgSheet;
@@ -490,12 +524,12 @@ function cfgSheet(){
   <div class="opt">Punts ${seg("pts",[["onada","peces × onada"],["peces","1 per peça"]])}</div>
   <div class="opt">Puzles: mostra la solució ${seg("sol",[[true,"Sí"],[false,"No"]])}</div>
   <div class="opt">Puzles: tots oberts ${seg("tot",[[true,"Sí"],[false,"No"]])}</div>
-  <div class="row" style="margin-top:14px"><button id="bReDaily">Torna a jugar la diària</button><button id="bWipe">Esborra les dades</button><button class="pri" onclick="closeSheet()">Fet</button></div>
+  <div class="row" style="margin-top:14px"><button id="bReDaily">Torna a jugar les diàries</button><button id="bWipe">Esborra les dades</button><button class="pri" onclick="closeSheet()">Fet</button></div>
   <p class="ver" style="margin-top:12px">Anur Cadena · prototip ${VERSION} · <a href="versions/cadena-0.1.0-un-toc.html" style="color:var(--muted)">versió 0.1.0 (un toc)</a></p>`);
   $("sheetIn").querySelectorAll(".seg").forEach(s=>s.onclick=e=>{const b=e.target.closest("button");if(!b||busy)return;let v=b.dataset.v;
     if(v==="true")v=true;else if(v==="false")v=false;else if(/^\d+$/.test(v))v=+v;
     S.cfg[s.dataset.k]=v;save();cfgSheet();if(["ini","nou","cada","pts"].includes(s.dataset.k))show();else if(G&&s.dataset.k==="prev")drawBoard();else if(mode==="puzles"&&P&&P.phase!=="fet"&&s.dataset.k==="sol")pzDraw();else if(mode==="puzles"&&!P&&s.dataset.k==="tot")showPuzzles()});
-  $("bReDaily").onclick=()=>{delete S.daily[today()];S.cur.diaria=null;save();closeSheet();mode="diaria";show()};
+  $("bReDaily").onclick=()=>{delete S.daily[today()];S.cur.diaria=null;delete S.pzd[today()];delete S.pzdT[today()];save();closeSheet();show()};
   $("bWipe").onclick=()=>{if(confirm("Esborrar totes les dades del prototip?")){localStorage.removeItem(KEY);location.reload()}};
 }
 window.addEventListener("resize",()=>{if(G&&$("board"))sizeCell()});
